@@ -15,6 +15,12 @@ cc_library_shared {
         "aconfig_lib_cc_static_link.defaults",
         "latest_android_hardware_bluetooth_audio_ndk_shared",
     ],
+    // Targets without a QTI AIDL bluetooth audio provider let the AOSP one
+    // register (see service.cpp).
+    cflags: select(soong_config_variable("android_hardware_bluetooth_audio", "allow_aosp_provider"), {
+        true: ["-DBT_AUDIO_ALLOW_AOSP_PROVIDER"],
+        default: [],
+    }),
     srcs: [
         "BluetoothAudioProvider.cpp",
         "BluetoothAudioProviderFactory.cpp",
