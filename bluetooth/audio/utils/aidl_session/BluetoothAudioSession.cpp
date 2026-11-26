@@ -46,6 +46,7 @@ namespace audio {
 
 static constexpr int kFmqSendTimeoutMs = 1000;     // 1000 ms timeout for sending
 static constexpr int kFmqReceiveTimeoutMs = 1000;  // 1000 ms timeout for receiving
+static constexpr int kHfpFmqTimeoutMs = 40;        // 40 ms timeout for 7.5 ms HFP voice frames
 static constexpr int kWritePollMs = 1;             // polled non-blocking interval
 static constexpr int kReadPollMs = 1;              // polled non-blocking interval
 static constexpr int kWritePollExtendedMs = 5;     // polled non-blocking interval
@@ -742,9 +743,14 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
         std::unique_lock<std::recursive_mutex> lock(mutex_);
         return HandleSoftwareOffloadA2dpOutData(buffer, bytes);
     } else {
+        const bool is_hfp_sw = (session_type_ == SessionType::HFP_SOFTWARE_ENCODING_DATAPATH);
+        const int max_timeout_ms = is_hfp_sw ? kHfpFmqTimeoutMs : kFmqSendTimeoutMs;
         size_t total_written = 0;
-        int timeout_ms = kFmqSendTimeoutMs;
-        int poll_ms = com::android::btaudio::hal::flags::extend_thread_poll_time()
+        int timeout_ms = max_timeout_ms;
+        // HFP uses 7.5 ms frames; polling every 5 ms introduces severe jitter and FastMixer
+        // overruns/underruns. Keep 1 ms polling and a bounded timeout so SCO teardown cannot
+        // stall AudioFlinger for seconds during route switches.
+        int poll_ms = (!is_hfp_sw && com::android::btaudio::hal::flags::extend_thread_poll_time())
                               ? kWritePollExtendedMs
                               : kWritePollMs;
         do {
@@ -771,7 +777,7 @@ size_t BluetoothAudioSession::OutWritePcmData(const void* buffer, size_t bytes) 
                 timeout_ms -= poll_ms;
             } else {
                 LOG(DEBUG) << "Data " << total_written << "/" << bytes << " overflow "
-                           << (kFmqSendTimeoutMs - timeout_ms) << " ms";
+                           << (max_timeout_ms - timeout_ms) << " ms";
                 return total_written;
             }
         } while (total_written < bytes);
@@ -783,10 +789,13 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
     if (buffer == nullptr || bytes <= 0) {
         return 0;
     }
+    const bool is_hfp_sw = (session_type_ == SessionType::HFP_SOFTWARE_DECODING_DATAPATH);
+    const int max_timeout_ms = is_hfp_sw ? kHfpFmqTimeoutMs : kFmqReceiveTimeoutMs;
     size_t total_read = 0;
-    int timeout_ms = kFmqReceiveTimeoutMs;
-    int poll_ms = com::android::btaudio::hal::flags::extend_thread_poll_time() ? kReadPollExtendedMs
-                                                                               : kReadPollMs;
+    int timeout_ms = max_timeout_ms;
+    int poll_ms = (!is_hfp_sw && com::android::btaudio::hal::flags::extend_thread_poll_time())
+                          ? kReadPollExtendedMs
+                          : kReadPollMs;
     do {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
         if (!IsSessionReadyInternal()) {
@@ -809,7 +818,7 @@ size_t BluetoothAudioSession::InReadPcmData(void* buffer, size_t bytes) {
             continue;
         } else {
             LOG(DEBUG) << "Data " << total_read << "/" << bytes << " overflow "
-                       << (kFmqReceiveTimeoutMs - timeout_ms) << " ms";
+                       << (max_timeout_ms - timeout_ms) << " ms";
             return total_read;
         }
     } while (total_read < bytes);

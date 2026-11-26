@@ -22,13 +22,16 @@
 #include <BluetoothAudioSessionReport.h>
 #include <android-base/logging.h>
 
+#include <algorithm>
+
 namespace aidl {
 namespace android {
 namespace hardware {
 namespace bluetooth {
 namespace audio {
 
-static constexpr uint32_t kBufferCount = 2;  // two frame buffer
+static constexpr uint32_t kBufferCount = 3;          // three frame buffer
+static constexpr uint32_t kMaxSampleRateHz = 32000;  // LC3-SWB max HFP PCM rate
 
 HfpSoftwareOutputAudioProvider::HfpSoftwareOutputAudioProvider() : HfpSoftwareAudioProvider() {
     session_type_ = SessionType::HFP_SOFTWARE_ENCODING_DATAPATH;
@@ -81,7 +84,13 @@ ndk::ScopedAStatus HfpSoftwareAudioProvider::startSession(
 
     int bytes_per_sample = pcm_config.bitsPerSample / 8;
 
-    uint32_t data_mq_size = kBufferCount * bytes_per_sample * (pcm_config.sampleRateHz / 1000) *
+    // HFP software sessions start at the default 8 kHz PCM config when the headset connects
+    // and only call updateAudioConfiguration() (which cannot resize the FMQ) once SCO opens
+    // with 16 kHz mSBC or 32 kHz LC3-SWB. Size the FMQ for the maximum HFP sample rate so
+    // higher-rate codecs never get stuck with a 240-byte (1-frame mSBC / half-frame LC3) queue.
+    uint32_t mq_sample_rate_hz =
+            std::max<uint32_t>(pcm_config.sampleRateHz, kMaxSampleRateHz);
+    uint32_t data_mq_size = kBufferCount * bytes_per_sample * (mq_sample_rate_hz / 1000) *
                             pcm_config.dataIntervalUs / 1000;
     if (!isValidConfig) {
         LOG(ERROR) << __func__ << "Unexpected audio buffer size: " << data_mq_size
