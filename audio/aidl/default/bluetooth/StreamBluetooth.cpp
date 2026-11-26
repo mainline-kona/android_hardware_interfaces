@@ -20,6 +20,7 @@
 #define LOG_TAG "AHAL_StreamBluetooth"
 #include <Log.h>
 #include <Utils.h>
+#include <android-base/properties.h>
 #include <audio_utils/clock.h>
 
 #include "core-impl/StreamBluetooth.h"
@@ -285,9 +286,11 @@ ndk::ScopedAStatus StreamBluetooth::bluetoothParametersUpdated() {
     }
     auto applyParam = [](const std::shared_ptr<BluetoothAudioPort>& proxy, bool isEnabled) -> bool {
         if (!isEnabled) {
+            if (proxy->getState() == BluetoothStreamState::DISABLED) return true;
             if (proxy->suspend()) return proxy->setState(BluetoothStreamState::DISABLED);
             return false;
         }
+        if (proxy->getState() != BluetoothStreamState::DISABLED) return true;
         return proxy->standby();
     };
     bool hasA2dpParam, enableA2dp;
@@ -300,18 +303,27 @@ ndk::ScopedAStatus StreamBluetooth::bluetoothParametersUpdated() {
     Bluetooth::ScoConfig scoConfig;
     auto btHfp = mBluetoothHfp.lock();
     hasScoParam = btHfp != nullptr && btHfp->setScoConfig({}, &scoConfig).isOk();
+    // Under Audio-Managed SCO (bluetooth.sco.managed_by_audio=true),
+    // AudioDeviceBroker never sends BT_SCO=on/off; SCO audio lifecycle is
+    // driven directly via audio patches (start/standby). Do not let the
+    // default false scoConfig.isEnabled disable HFP streams when Bluetooth
+    // updates bt_headset_name / bt_headset_nrec / bt_wbs.
+    const bool scoManagedByAudio =
+            ::android::base::GetBoolProperty("bluetooth.sco.managed_by_audio", false);
+    const bool enableHfp =
+            scoManagedByAudio ||
+            (hasScoParam && scoConfig.isEnabled.has_value() && scoConfig.isEnabled.value().value);
     std::lock_guard guard(mLock);
     if (mBtDeviceProxy != nullptr) {
         if ((hasA2dpParam && mBtDeviceProxy->isA2dp() && !applyParam(mBtDeviceProxy, enableA2dp)) ||
             (hasLeParam && mBtDeviceProxy->isLeAudio() && !applyParam(mBtDeviceProxy, enableLe)) ||
-            (hasScoParam && mBtDeviceProxy->isHfp() &&
-             !applyParam(mBtDeviceProxy, scoConfig.isEnabled.value().value))) {
+            (hasScoParam && mBtDeviceProxy->isHfp() && !applyParam(mBtDeviceProxy, enableHfp))) {
             LOG(DEBUG) << __func__ << ": applyParam failed";
             return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
         }
         mEnabled = (mBtDeviceProxy->isA2dp() && enableA2dp) ||
                    (mBtDeviceProxy->isLeAudio() && enableLe) ||
-                   (mBtDeviceProxy->isHfp() && scoConfig.isEnabled.value().value);
+                   (mBtDeviceProxy->isHfp() && enableHfp);
         LOG(INFO) << __func__ << ": mEnabled: " << mEnabled;
     }
     return ndk::ScopedAStatus::ok();
