@@ -465,34 +465,45 @@ void BluetoothAudioSession::ReportAudioConfigChanged(
       return;
     }
 
-    auto new_leaudio_config =
-        audio_config.get<AudioConfiguration::leAudioConfig>();
-    auto current_leaudio_config =
-        (*audio_config_).get<AudioConfiguration::leAudioConfig>();
-    if (new_leaudio_config.codecType != current_leaudio_config.codecType) {
-      LOG(ERROR)
-          << __func__ << " for SessionType=" << toString(session_type_)
-          << " codec type changed during streaming. It shouldn't be happened ";
-    }
-    auto new_lc3_config = new_leaudio_config.leAudioCodecConfig
-                              .get<LeAudioCodecConfiguration::lc3Config>();
-    auto current_lc3_config = current_leaudio_config.leAudioCodecConfig
+    if (audio_config.getTag() == AudioConfiguration::leAudioConfig &&
+        audio_config_->getTag() == AudioConfiguration::leAudioConfig) {
+      auto new_leaudio_config =
+          audio_config.get<AudioConfiguration::leAudioConfig>();
+      auto current_leaudio_config =
+          (*audio_config_).get<AudioConfiguration::leAudioConfig>();
+      if (new_leaudio_config.codecType != current_leaudio_config.codecType) {
+        LOG(ERROR)
+            << __func__ << " for SessionType=" << toString(session_type_)
+            << " codec type changed during streaming. It shouldn't be happened ";
+      }
+      if (new_leaudio_config.leAudioCodecConfig.getTag() ==
+              LeAudioCodecConfiguration::lc3Config &&
+          current_leaudio_config.leAudioCodecConfig.getTag() ==
+              LeAudioCodecConfiguration::lc3Config) {
+        auto new_lc3_config = new_leaudio_config.leAudioCodecConfig
                                   .get<LeAudioCodecConfiguration::lc3Config>();
-    if ((new_lc3_config.pcmBitDepth != current_lc3_config.pcmBitDepth) ||
-        (new_lc3_config.samplingFrequencyHz !=
-         current_lc3_config.samplingFrequencyHz) ||
-        (new_lc3_config.frameDurationUs !=
-         current_lc3_config.frameDurationUs) ||
-        (new_lc3_config.octetsPerFrame != current_lc3_config.octetsPerFrame) ||
-        (new_lc3_config.blocksPerSdu != current_lc3_config.blocksPerSdu)) {
-      LOG(ERROR)
-          << __func__ << " for SessionType=" << toString(session_type_)
-          << " lc3 config changed during streaming. It shouldn't be happened";
-      return;
-    }
+        auto current_lc3_config =
+            current_leaudio_config.leAudioCodecConfig
+                .get<LeAudioCodecConfiguration::lc3Config>();
+        if ((new_lc3_config.pcmBitDepth != current_lc3_config.pcmBitDepth) ||
+            (new_lc3_config.samplingFrequencyHz !=
+             current_lc3_config.samplingFrequencyHz) ||
+            (new_lc3_config.frameDurationUs !=
+             current_lc3_config.frameDurationUs) ||
+            (new_lc3_config.octetsPerFrame !=
+             current_lc3_config.octetsPerFrame) ||
+            (new_lc3_config.blocksPerSdu !=
+             current_lc3_config.blocksPerSdu)) {
+          LOG(ERROR)
+              << __func__ << " for SessionType=" << toString(session_type_)
+              << " lc3 config changed during streaming. It shouldn't be happened";
+          return;
+        }
+      }
 
-    leaudio_connection_map_ =
-        std::make_unique<AudioConfiguration>(audio_config);
+      leaudio_connection_map_ =
+          std::make_unique<AudioConfiguration>(audio_config);
+    }
   } else {
     audio_config_ = std::make_unique<AudioConfiguration>(audio_config);
     leaudio_connection_map_ =
